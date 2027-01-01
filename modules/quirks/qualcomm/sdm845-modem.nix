@@ -2,6 +2,8 @@
 
 let
   cfg = config.mobile.quirks.qualcomm;
+  volte = cfg.sdm845-modem.volte;
+  imsControl = pkgs.callPackage ./qcom-ims-control.nix { };
   inherit (lib)
     any
     id
@@ -44,6 +46,17 @@ in
         Enable this on a mainline-based SDM845 device for modem support
       '';
     };
+    quirks.qualcomm.sdm845-modem.volte = {
+      enable = lib.mkEnableOption "automatic IMS initialization for an explicitly selected carrier profile";
+      operatorCode = mkOption {
+        type = types.strMatching "[0-9]{5,6}";
+        description = "Home SIM operator MCC/MNC for which the profile may be selected.";
+      };
+      profileId = mkOption {
+        type = types.strMatching "[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})+";
+        description = "Device-local identifier of an existing software PDC profile.";
+      };
+    };
   };
   config = mkIf (anyCompatible) {
     # Makes platform-specific firmware files available in an uncompressed form at:
@@ -84,7 +97,7 @@ in
         # This is because the firmware is compressed in `apply` on `hardware.firmware`.
         firmwareFilesList = lib.flatten options.hardware.firmware.definitions;
       })
-    ];
+    ] ++ optional cfg.sdm845-modem.enable imsControl;
 
     # VoLTE. The modem runs its own IMS stack but asks the AP, through the
     # QMI "IMS Data" service (770), to bring up the IMS APN connection.
@@ -128,6 +141,29 @@ in
     }));
 
     systemd.services = {
+      qcom-volte-init = mkIf (cfg.sdm845-modem.enable && config.networking.modemmanager.enable && volte.enable) {
+        description = "Initialize VoLTE for the configured SIM";
+        wantedBy = [ "multi-user.target" "ModemManager.service" ];
+        partOf = [ "ModemManager.service" ];
+        wants = [ "ModemManager.service" "81voltd.service" ];
+        after = [ "ModemManager.service" "81voltd.service" ];
+        unitConfig.StartLimitIntervalSec = 0;
+        serviceConfig = {
+          # Modem registration may be unavailable indefinitely (e.g. no SIM).
+          # Run in the background so boot and system switches can complete.
+          Type = "exec";
+          RemainAfterExit = true;
+          Restart = "on-failure";
+          RestartSec = 30;
+        };
+        environment.LC_ALL = "C";
+        path = [ imsControl config.networking.modemmanager.package pkgs.libqmi pkgs.coreutils pkgs.gawk pkgs.gnugrep ];
+        script = ''
+          operator=${lib.escapeShellArg volte.operatorCode}
+          profile=${lib.escapeShellArg (lib.toUpper volte.profileId)}
+          ${builtins.readFile ./qcom-volte-init.sh}
+        '';
+      };
       # Shutdown waited the full 90 s on ModemManager. Its own shutdown
       # gives up after 20 s (MAX_SHUTDOWN_TIME_SECS); cap the stop just
       # above that. KillMode=mixed as upstream (225e66fe): SIGTERM only the

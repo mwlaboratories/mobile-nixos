@@ -309,6 +309,8 @@ mobile-nixos.kernel-builder {
     # after 0-4 frames ("no image"); 0% when kept powered. Supplies settle
     # and a software reset after power up.
     ./0018-media-i2c-imx519-let-the-supplies-settle-and-reset-after-power-up.patch
+    # WCN3990: clear TX beamforming before bringing the vdev down.
+    ./0019-ath10k-reset-txbf-before-vdev-down.patch
   ];
 
   nativeBuildInputs = [ buildPackages.python3 buildPackages.zstd buildPackages.kmod ] ++ rustTools;
